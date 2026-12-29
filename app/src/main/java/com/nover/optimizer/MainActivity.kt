@@ -136,11 +136,12 @@ class MainActivity : ComponentActivity() {
                 val animOptimized = animRes.exitCode == 0 && animVal <= 0.5f
 
                 val speedRes = ShizukuShell.run("settings get system speed_mode_enable", 5000L)
-                val speedVal = speedRes.output.trim() == "1"
+                val perfOpenRes = ShizukuShell.run("settings get system POWER_PERFORMANCE_MODE_OPEN", 5000L)
+                val speedVal = speedRes.output.trim() == "1" || perfOpenRes.output.trim() == "1"
 
                 metrics = listOf(
                     DnaMetric("soc", "Hardware & Bateria", "${deviceLabel} • ${String.format(Locale.US, "%.1f°C", telemetry.batteryTempC)}", if (telemetry.batteryTempC >= 42f) 68 else 92, isWeak = false),
-                    DnaMetric("speed", "Modo Desempenho (Xiaomi)", if (speedVal) "Ativo (speed_mode_enable=1)" else "Normal", if (speedVal) 96 else 78, isWeak = false),
+                    DnaMetric("speed", "Energia (Xiaomi / HyperOS)", if (speedVal) "Desempenho ativo" else "Balanceado", if (speedVal) 96 else 78, isWeak = false),
                     DnaMetric(
                         "anim", "Escala de animações",
                         if (animOptimized) "Otimizada em ${animVal}x" else "Atual em ${animVal}x (ideal: 0.5x)",
@@ -162,7 +163,18 @@ class MainActivity : ComponentActivity() {
                     if (profile.killBgOnLaunch) add("cmd activity kill-all")
                     if (profile.focusDnd) add("cmd notification set_dnd on")
                     add("cmd game mode $modeStr ${profile.packageName}")
-                    add("settings put system speed_mode_enable ${if (profile.xiaomiSpeedMode) "1" else "0"}")
+                    if (profile.xiaomiSpeedMode) {
+                        add("settings put system POWER_SAVE_MODE_OPEN 0")
+                        add("settings put system POWER_PERFORMANCE_MODE_OPEN 1")
+                        add("settings put system power_mode high-performance")
+                        add("settings put system speed_mode_enable 1")
+                        add("cmd power set-fixed-performance-mode-enabled true")
+                    } else {
+                        add("settings put system POWER_PERFORMANCE_MODE_OPEN 0")
+                        add("settings put system power_mode middle")
+                        add("settings put system speed_mode_enable 0")
+                        add("cmd power set-fixed-performance-mode-enabled false")
+                    }
                     if (profile.refreshRateHz > 0) {
                         add("settings put system peak_refresh_rate ${profile.refreshRateHz}.0")
                         add("settings put system min_refresh_rate ${profile.refreshRateHz}.0")
@@ -190,7 +202,10 @@ class MainActivity : ComponentActivity() {
 
             suspend fun restoreAfterGame(pkg: String) {
                 val restoreCmds = listOf(
+                    "settings put system POWER_PERFORMANCE_MODE_OPEN 0",
+                    "settings put system power_mode middle",
                     "settings put system speed_mode_enable 0",
+                    "cmd power set-fixed-performance-mode-enabled false",
                     "cmd notification set_dnd off",
                     "settings delete system min_refresh_rate",
                     "cmd game reset $pkg"
@@ -275,10 +290,10 @@ class MainActivity : ComponentActivity() {
                                             return@launch
                                         }
                                         val cmds = when (profile) {
-                                            QuickProfile.BALANCED -> listOf("settings put system speed_mode_enable 0", "settings put global window_animation_scale 0.75", "settings delete system min_refresh_rate")
-                                            QuickProfile.BATTERY -> listOf("settings put system speed_mode_enable 0", "settings put system peak_refresh_rate 60.0", "settings put system min_refresh_rate 60.0")
-                                            QuickProfile.GAMER -> listOf("settings put system speed_mode_enable 1", "settings put global window_animation_scale 0.5", "settings put system peak_refresh_rate 120.0", "settings put system min_refresh_rate 120.0")
-                                            QuickProfile.COOL -> listOf("settings put system speed_mode_enable 0", "settings put system peak_refresh_rate 60.0", "cmd activity kill-all")
+                                            QuickProfile.BALANCED -> listOf("settings put system POWER_PERFORMANCE_MODE_OPEN 0", "settings put system power_mode middle", "settings put system speed_mode_enable 0", "cmd power set-fixed-performance-mode-enabled false", "settings put global window_animation_scale 0.75", "settings delete system min_refresh_rate")
+                                            QuickProfile.BATTERY -> listOf("settings put system POWER_PERFORMANCE_MODE_OPEN 0", "settings put system power_mode low", "settings put system speed_mode_enable 0", "cmd power set-fixed-performance-mode-enabled false", "settings put system peak_refresh_rate 60.0", "settings put system min_refresh_rate 60.0")
+                                            QuickProfile.GAMER -> listOf("settings put system POWER_SAVE_MODE_OPEN 0", "settings put system POWER_PERFORMANCE_MODE_OPEN 1", "settings put system power_mode high-performance", "settings put system speed_mode_enable 1", "cmd power set-fixed-performance-mode-enabled true", "settings put global window_animation_scale 0.5", "settings put system peak_refresh_rate 120.0", "settings put system min_refresh_rate 120.0")
+                                            QuickProfile.COOL -> listOf("settings put system POWER_PERFORMANCE_MODE_OPEN 0", "settings put system power_mode middle", "settings put system speed_mode_enable 0", "cmd power set-fixed-performance-mode-enabled false", "settings put system peak_refresh_rate 60.0", "cmd activity kill-all")
                                         }
                                         cmds.forEach { c ->
                                             val r = ShizukuShell.run(c)

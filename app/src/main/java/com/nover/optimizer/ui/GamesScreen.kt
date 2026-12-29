@@ -151,18 +151,34 @@ fun GamesScreen(
 
                 when (tabIndex) {
                     0 -> {
-                        Text("Modo Desempenho", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("Configurações de energia", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Text(
-                            "Ativa cmd game mode performance. Em Xiaomi/HyperOS, também liga speed_mode_enable 1 e altera o ícone da bateria.",
+                            "Alterna entre Balanceado e Desempenho (Xiaomi/HyperOS: POWER_PERFORMANCE_MODE_OPEN + power_mode + speed_mode_enable) e ativa cmd game mode.",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        SwitchRow("Ativar Modo Desempenho", draft.perfMode) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !draft.xiaomiSpeedMode,
+                                onClick = { draft = draft.copy(xiaomiSpeedMode = false) },
+                                label = { Text("Balanceado") }
+                            )
+                            FilterChip(
+                                selected = draft.xiaomiSpeedMode,
+                                onClick = { draft = draft.copy(perfMode = true, xiaomiSpeedMode = true) },
+                                label = { Text("Desempenho ⚡") }
+                            )
+                        }
+                        SwitchRow("Forçar cmd game mode performance", draft.perfMode) {
                             draft = draft.copy(perfMode = it, xiaomiSpeedMode = if (it) draft.xiaomiSpeedMode else false)
                         }
-                        SwitchRow("Perfil Xiaomi (Ícone Bateria)", draft.xiaomiSpeedMode, enabled = draft.perfMode) {
-                            draft = draft.copy(xiaomiSpeedMode = it)
-                        }
+                        Text(
+                            if (draft.xiaomiSpeedMode) "Ativa: Desempenho (POWER_PERFORMANCE_MODE_OPEN=1, power_mode=high-performance, speed_mode_enable=1)"
+                            else "Ativa: Balanceado (POWER_PERFORMANCE_MODE_OPEN=0, power_mode=middle, speed_mode_enable=0)",
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
 
                     1 -> {
