@@ -17,7 +17,7 @@ enum class SeedPalette(val label: String, val primary: Color, val container: Col
 @Composable
 fun NoverTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    useDynamicColor: Boolean = true,
+    useDynamicColor: Boolean = false,
     seed: SeedPalette = SeedPalette.LAVENDER,
     content: @Composable () -> Unit
 ) {
@@ -28,22 +28,25 @@ fun NoverTheme(
         }
         darkTheme -> darkColorScheme(
             primary = seed.primary,
+            onPrimary = Color(0xFF1A1530),
             primaryContainer = seed.container,
+            onPrimaryContainer = Color(0xFFF0ECFF),
             background = Color(0xFF121117),
             surface = Color(0xFF121117),
-            surfaceVariant = Color(0xFF201F27)
+            surfaceVariant = Color(0xFF21202A),
+            onSurfaceVariant = Color(0xFFC8C3D1)
         )
         else -> lightColorScheme(
             primary = seed.container,
-            primaryContainer = seed.primary.copy(alpha = 0.35f),
+            onPrimary = Color.White,
+            primaryContainer = seed.primary.copy(alpha = 0.4f),
+            onPrimaryContainer = Color(0xFF1C1826),
             background = Color(0xFFFDF7FF),
             surface = Color(0xFFFDF7FF),
-            surfaceVariant = Color(0xFFF1EBF5)
+            surfaceVariant = Color(0xFFF0EBF5),
+            onSurfaceVariant = Color(0xFF49454F)
         )
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        content = content
-    )
+    MaterialTheme(colorScheme = colorScheme, content = content)
 }

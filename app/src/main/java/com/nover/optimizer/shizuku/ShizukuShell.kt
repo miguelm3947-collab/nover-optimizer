@@ -3,6 +3,7 @@ package com.nover.optimizer.shizuku
 import android.content.pm.PackageManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -33,50 +34,59 @@ object ShizukuShell {
     }
 
     fun requestPermission() {
-        if (isShizukuRunning() && !hasPermission()) {
-            Shizuku.requestPermission(REQUEST_CODE)
-        }
+        try {
+            if (isShizukuRunning() && !hasPermission()) {
+                Shizuku.requestPermission(REQUEST_CODE)
+            }
+        } catch (_: Throwable) {}
     }
 
-    suspend fun run(command: String): ShellResult = withContext(Dispatchers.IO) {
+    suspend fun run(command: String, timeoutMs: Long = 20_000L): ShellResult {
         if (!isShizukuRunning()) {
-            return@withContext ShellResult(
+            return ShellResult(
                 exitCode = -1,
-                output = "Shizuku não está em execução. Abra o app Shizuku e ative via Depuração por Wi-Fi.",
+                output = "Shizuku parado. Abra o app Shizuku e ative via Depuração por Wi-Fi.",
                 command = command
             )
         }
         if (!hasPermission()) {
-            return@withContext ShellResult(
+            return ShellResult(
                 exitCode = -2,
-                output = "Permissão do Shizuku ainda não concedida.",
+                output = "Permissão do Shizuku pendente. Toque em Conectar Shizuku.",
                 command = command
             )
         }
-        try {
-            // Usa o método newProcess do Shizuku via reflection (compatível com Shizuku API 13+)
-            val method: Method = Shizuku::class.java.getDeclaredMethod(
-                "newProcess",
-                Array<String>::class.java,
-                Array<String>::class.java,
-                String::class.java
-            )
-            method.isAccessible = true
-            val process = method.invoke(null, arrayOf("sh", "-c", command), null, null) as Process
-            val stdout = BufferedReader(InputStreamReader(process.inputStream)).readText()
-            val stderr = BufferedReader(InputStreamReader(process.errorStream)).readText()
-            val code = process.waitFor()
-            val combined = buildString {
-                if (stdout.isNotBlank()) append(stdout.trim())
-                if (stderr.isNotBlank()) {
-                    if (isNotEmpty()) append("\n")
-                    append(stderr.trim())
+
+        return withTimeoutOrNull(timeoutMs) {
+            withContext(Dispatchers.IO) {
+                var process: Process? = null
+                try {
+                    val method: Method = Shizuku::class.java.getDeclaredMethod(
+                        "newProcess",
+                        Array<String>::class.java,
+                        Array<String>::class.java,
+                        String::class.java
+                    )
+                    method.isAccessible = true
+                    process = method.invoke(null, arrayOf("sh", "-c", command), null, null) as Process
+                    val stdout = BufferedReader(InputStreamReader(process.inputStream)).readText()
+                    val stderr = BufferedReader(InputStreamReader(process.errorStream)).readText()
+                    val code = process.waitFor()
+                    val combined = buildString {
+                        if (stdout.isNotBlank()) append(stdout.trim())
+                        if (stderr.isNotBlank()) {
+                            if (isNotEmpty()) append("\n")
+                            append(stderr.trim())
+                        }
+                        if (isEmpty()) append("OK")
+                    }
+                    ShellResult(code, combined, command)
+                } catch (t: Throwable) {
+                    ShellResult(-3, "Erro: ${t.message ?: t.javaClass.simpleName}", command)
+                } finally {
+                    try { process?.destroy() } catch (_: Throwable) {}
                 }
-                if (isEmpty()) append("OK")
             }
-            ShellResult(code, combined, command)
-        } catch (t: Throwable) {
-            ShellResult(-3, "Erro: ${t.message ?: t.javaClass.simpleName}", command)
-        }
+        } ?: ShellResult(-4, "Tempo esgotado (${timeoutMs / 1000}s) aguardando resposta do comando.", command)
     }
 }

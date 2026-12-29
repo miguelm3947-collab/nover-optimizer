@@ -1,11 +1,11 @@
 package com.nover.optimizer
 
-import android.net.Uri
+import android.graphics.Bitmap
 
-enum class RendererApi(val label: String, val hwuiProp: String) {
-    OPENGL("OpenGL", "opengl"),
-    SKIAGL("SkiaGL", "skiagl"),
-    VULKAN("Vulkan", "skiavk")
+enum class RendererApi(val label: String, val hwuiProp: String, val desc: String) {
+    OPENGL("OpenGL", "opengl", "Maior compatibilidade"),
+    SKIAGL("SkiaGL", "skiagl", "UI e 2D mais fluidos"),
+    VULKAN("Vulkan", "skiavk", "Menor carga na CPU")
 }
 
 enum class IconShape(val label: String) {
@@ -27,6 +27,8 @@ data class DnaMetric(
 data class GameProfile(
     val packageName: String,
     val appName: String,
+    val isGame: Boolean = false,
+    val icon: Bitmap? = null,
     val perfMode: Boolean = false,
     val xiaomiSpeedMode: Boolean = false,
     val renderer: RendererApi = RendererApi.OPENGL,
@@ -35,8 +37,8 @@ data class GameProfile(
 )
 
 data class BrandingState(
-    val iconUri: Uri? = null,
-    val bannerUri: Uri? = null,
+    val iconPath: String? = null,
+    val bannerPath: String? = null,
     val iconShape: IconShape = IconShape.SQUIRCLE,
     val bannerDim: Float = 0.68f,
     val bannerBlurDp: Float = 0f
