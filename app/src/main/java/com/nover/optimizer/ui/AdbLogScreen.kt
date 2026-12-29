@@ -41,15 +41,13 @@ fun AdbLogScreen(
                     }
                 )
             }
-            OutlinedButton(
-                onClick = {
-                    val text = logs.joinToString("\n") { "[${it.timestamp}] (exit ${it.exitCode}) $ ${it.command}\n${it.output}" }
-                    if (text.isNotBlank()) {
-                        clipboard.setText(AnnotatedString(text))
-                        Toast.makeText(context, "Log copiado!", Toast.LENGTH_SHORT).show()
-                    }
+            OutlinedButton(onClick = {
+                val text = logs.joinToString("\n") { "[${it.timestamp}] (exit ${it.exitCode}) $ ${it.command}\n${it.output}" }
+                if (text.isNotBlank()) {
+                    clipboard.setText(AnnotatedString(text))
+                    Toast.makeText(context, "Log copiado!", Toast.LENGTH_SHORT).show()
                 }
-            ) { Text("Copiar") }
+            }) { Text("Copiar") }
             OutlinedButton(onClick = onClearLogs) { Text("Limpar") }
         }
 

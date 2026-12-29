@@ -43,18 +43,10 @@ object ShizukuShell {
 
     suspend fun run(command: String, timeoutMs: Long = 20_000L): ShellResult {
         if (!isShizukuRunning()) {
-            return ShellResult(
-                exitCode = -1,
-                output = "Shizuku parado. Abra o app Shizuku e ative via Depuração por Wi-Fi.",
-                command = command
-            )
+            return ShellResult(-1, "Shizuku parado. Abra o app Shizuku e ative via Depuração por Wi-Fi.", command)
         }
         if (!hasPermission()) {
-            return ShellResult(
-                exitCode = -2,
-                output = "Permissão do Shizuku pendente. Toque em Conectar Shizuku.",
-                command = command
-            )
+            return ShellResult(-2, "Permissão do Shizuku pendente. Toque em Conectar Shizuku.", command)
         }
 
         return withTimeoutOrNull(timeoutMs) {
@@ -87,6 +79,6 @@ object ShizukuShell {
                     try { process?.destroy() } catch (_: Throwable) {}
                 }
             }
-        } ?: ShellResult(-4, "Tempo esgotado (${timeoutMs / 1000}s) aguardando resposta do comando.", command)
+        } ?: ShellResult(-4, "Tempo esgotado (${timeoutMs / 1000}s).", command)
     }
 }

@@ -23,11 +23,14 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import com.nover.optimizer.data.LauncherIconHelper
 import com.nover.optimizer.data.NoverPrefs
 import com.nover.optimizer.shizuku.ShizukuShell
 import com.nover.optimizer.ui.*
 import com.nover.optimizer.ui.theme.NoverTheme
+import com.nover.optimizer.ui.theme.PaletteExtractor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
@@ -44,12 +47,10 @@ class MainActivity : ComponentActivity() {
             shizukuReadyState.value = grantResult == PackageManager.PERMISSION_GRANTED
         }
     }
-
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
         shizukuRunningState.value = true
         shizukuReadyState.value = ShizukuShell.hasPermission()
     }
-
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         shizukuRunningState.value = false
         shizukuReadyState.value = false
@@ -57,11 +58,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         val prefs = NoverPrefs(this)
+
         shizukuRunningState.value = ShizukuShell.isShizukuRunning()
         shizukuReadyState.value = ShizukuShell.hasPermission()
-
         Shizuku.addRequestPermissionResultListener(permissionListener)
         Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
         Shizuku.addBinderDeadListener(binderDeadListener)
@@ -72,24 +72,56 @@ class MainActivity : ComponentActivity() {
             var darkTheme by remember { mutableStateOf(prefs.loadDarkTheme()) }
             var seed by remember { mutableStateOf(prefs.loadSeed()) }
             var branding by remember { mutableStateOf(prefs.loadBranding()) }
+            var history by remember { mutableStateOf(prefs.loadHistory()) }
             var tab by remember { mutableIntStateOf(0) }
             var isOptimizing by remember { mutableStateOf(false) }
             var isScanning by remember { mutableStateOf(false) }
             var optStatusText by remember { mutableStateOf<String?>(null) }
+            var telemetry by remember { mutableStateOf(DeviceTelemetry()) }
+            var activeWatchPkg by remember { mutableStateOf<String?>(null) }
+            var activeWatchName by remember { mutableStateOf<String?>(null) }
+
             val shizukuRunning by shizukuRunningState
             val shizukuReady by shizukuReadyState
             val scope = rememberCoroutineScope()
 
             var logs by remember { mutableStateOf<List<LogEntry>>(emptyList()) }
             var games by remember { mutableStateOf<List<GameProfile>>(emptyList()) }
-
-            var metrics by remember {
-                mutableStateOf(defaultMetrics())
-            }
+            var metrics by remember { mutableStateOf(defaultMetrics()) }
 
             fun appendLog(cmd: String, out: String, code: Int) {
                 val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
                 logs = listOf(LogEntry(time, cmd, out, code)) + logs.take(80)
+            }
+
+            fun recordHistory(before: Int, after: Int, note: String) {
+                val stamp = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date())
+                val updated = (listOf(DnaHistoryEntry(stamp, before, after, note)) + history).take(15)
+                history = updated
+                prefs.saveHistory(updated)
+            }
+
+            suspend fun readTelemetry(): DeviceTelemetry {
+                if (!ShizukuShell.hasPermission()) return DeviceTelemetry()
+                val mem = ShizukuShell.run("cat /proc/meminfo", 5000L).output
+                val totalKb = Regex("""MemTotal:\s+(\d+)""").find(mem)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+                val availKb = Regex("""MemAvailable:\s+(\d+)""").find(mem)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+                val df = ShizukuShell.run("df -h /data | tail -n 1", 5000L).output
+                val dfParts = df.trim().split(Regex("""\s+"""))
+                val freeStorage = if (dfParts.size >= 4) dfParts[3] else "—"
+                val batt = ShizukuShell.run("dumpsys battery", 5000L).output
+                val tempRaw = Regex("""temperature:\s*(\d+)""").find(batt)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+                val level = Regex("""level:\s*(\d+)""").find(batt)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                val voltage = Regex("""voltage:\s*(\d+)""").find(batt)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                return DeviceTelemetry(
+                    ramFreeGb = availKb / 1024f / 1024f,
+                    ramTotalGb = totalKb / 1024f / 1024f,
+                    storageFreeText = freeStorage,
+                    batteryTempC = tempRaw / 10f,
+                    batteryLevel = level,
+                    batteryVoltageMv = voltage,
+                    loaded = true
+                )
             }
 
             suspend fun refreshRealDna() {
@@ -98,70 +130,105 @@ class MainActivity : ComponentActivity() {
                     return
                 }
                 isScanning = true
-                val animRes = ShizukuShell.run("settings get global window_animation_scale")
+                telemetry = readTelemetry()
+                val animRes = ShizukuShell.run("settings get global window_animation_scale", 5000L)
                 val animVal = animRes.output.toFloatOrNull() ?: 1.0f
                 val animOptimized = animRes.exitCode == 0 && animVal <= 0.5f
 
-                val speedRes = ShizukuShell.run("settings get system speed_mode_enable")
+                val speedRes = ShizukuShell.run("settings get system speed_mode_enable", 5000L)
                 val speedVal = speedRes.output.trim() == "1"
 
                 metrics = listOf(
-                    DnaMetric("soc", "Sistema & Hardware", deviceLabel, 92, isWeak = false),
+                    DnaMetric("soc", "Hardware & Bateria", "${deviceLabel} • ${String.format(Locale.US, "%.1f°C", telemetry.batteryTempC)}", if (telemetry.batteryTempC >= 42f) 68 else 92, isWeak = false),
+                    DnaMetric("speed", "Modo Desempenho (Xiaomi)", if (speedVal) "Ativo (speed_mode_enable=1)" else "Normal", if (speedVal) 96 else 78, isWeak = false),
                     DnaMetric(
-                        "speed",
-                        "Modo Desempenho (Xiaomi)",
-                        if (speedVal) "Ativo (speed_mode_enable=1)" else "Normal (pode ativar nos jogos)",
-                        if (speedVal) 96 else 78,
-                        isWeak = false
-                    ),
-                    DnaMetric(
-                        "anim",
-                        "Escala de animações",
-                        if (animOptimized) "Otimizada em ${animVal}x" else "Atual em ${animVal}x (recomendado: 0.5x)",
-                        if (animOptimized) 95 else 52,
-                        isWeak = true,
-                        fixed = animOptimized,
+                        "anim", "Escala de animações",
+                        if (animOptimized) "Otimizada em ${animVal}x" else "Atual em ${animVal}x (ideal: 0.5x)",
+                        if (animOptimized) 95 else 52, isWeak = true, fixed = animOptimized,
                         fixCmd = "settings put global window_animation_scale 0.5 && settings put global transition_animation_scale 0.5 && settings put global animator_duration_scale 0.5"
                     ),
-                    DnaMetric(
-                        "bg",
-                        "Apps em 2º plano",
-                        "Encerra processos ociosos via Activity Manager",
-                        46,
-                        isWeak = true,
-                        fixCmd = "cmd activity kill-all"
-                    ),
-                    DnaMetric(
-                        "dex",
-                        "Compilação ART (Dexopt)",
-                        "Otimiza abertura e fluidez dos apps",
-                        50,
-                        isWeak = true,
-                        fixCmd = "cmd package bg-dexopt-job"
-                    ),
-                    DnaMetric(
-                        "trim",
-                        "TRIM do armazenamento",
-                        "Libera blocos ociosos e reduz latência",
-                        54,
-                        isWeak = true,
-                        fixCmd = "sm fstrim"
-                    )
+                    DnaMetric("bg", "Apps em 2º plano", "Encerra caches ociosos", 46, isWeak = true, fixCmd = "cmd activity kill-all"),
+                    DnaMetric("dex", "Compilação ART (Dexopt)", "Otimiza pacotes instalados", 50, isWeak = true, fixCmd = "cmd package bg-dexopt-job"),
+                    DnaMetric("trim", "TRIM do armazenamento", "Reduz latência de escrita", 54, isWeak = true, fixCmd = "sm fstrim")
                 )
                 isScanning = false
             }
 
-            // Carrega apps/jogos em background com ícones reais
+            suspend fun applyGameCommands(profile: GameProfile) {
+                prefs.saveGameProfile(profile)
+                games = games.map { if (it.packageName == profile.packageName) profile else it }
+                val modeStr = if (profile.perfMode) "performance" else "standard"
+                val cmds = buildList {
+                    if (profile.killBgOnLaunch) add("cmd activity kill-all")
+                    if (profile.focusDnd) add("cmd notification set_dnd on")
+                    add("cmd game mode $modeStr ${profile.packageName}")
+                    add("settings put system speed_mode_enable ${if (profile.xiaomiSpeedMode) "1" else "0"}")
+                    if (profile.refreshRateHz > 0) {
+                        add("settings put system peak_refresh_rate ${profile.refreshRateHz}.0")
+                        add("settings put system min_refresh_rate ${profile.refreshRateHz}.0")
+                    }
+                    add("setprop debug.hwui.renderer ${profile.renderer.hwuiProp}")
+                    if (profile.renderer == RendererApi.VULKAN && profile.angleEnabled) {
+                        add("settings put global angle_gl_driver_selection_pkgs ${profile.packageName}")
+                        add("settings put global angle_gl_driver_selection_values angle")
+                    } else {
+                        add("settings delete global angle_gl_driver_selection_pkgs")
+                        add("settings delete global angle_gl_driver_selection_values")
+                    }
+                    if (profile.downscale >= 0.99f) {
+                        add("cmd game reset ${profile.packageName}")
+                    } else {
+                        val ds = String.format(Locale.US, "%.2f", profile.downscale)
+                        add("cmd game set --mode 2 --downscale $ds ${profile.packageName}")
+                    }
+                }
+                cmds.forEach { cmd ->
+                    val res = ShizukuShell.run(cmd)
+                    appendLog(res.command, res.output, res.exitCode)
+                }
+            }
+
+            suspend fun restoreAfterGame(pkg: String) {
+                val restoreCmds = listOf(
+                    "settings put system speed_mode_enable 0",
+                    "cmd notification set_dnd off",
+                    "settings delete system min_refresh_rate",
+                    "cmd game reset $pkg"
+                )
+                restoreCmds.forEach { cmd ->
+                    val res = ShizukuShell.run(cmd, 5000L)
+                    appendLog(res.command, res.output, res.exitCode)
+                }
+            }
+
+            // Carrega apps/jogos e DNA inicial
             LaunchedEffect(Unit) {
                 games = withContext(Dispatchers.IO) { loadInstalledApps(prefs) }
                 refreshRealDna()
             }
 
-            val dnaScore = remember(metrics) {
-                if (metrics.isEmpty()) 0 else metrics.map { it.score }.average().toInt()
+            // Monitora jogo ativo para restaurar configurações ao sair
+            LaunchedEffect(activeWatchPkg) {
+                val pkg = activeWatchPkg ?: return@LaunchedEffect
+                delay(6000L) // tempo para o jogo abrir
+                while (activeWatchPkg == pkg) {
+                    delay(4000L)
+                    if (!ShizukuShell.hasPermission()) break
+                    val top = ShizukuShell.run("dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -n 2", 4000L).output
+                    if (top.isNotBlank() && !top.contains(pkg)) {
+                        restoreAfterGame(pkg)
+                        activeWatchPkg = null
+                        activeWatchName = null
+                        Toast.makeText(this@MainActivity, "Jogo fechado: configurações restauradas!", Toast.LENGTH_SHORT).show()
+                        break
+                    }
+                }
             }
 
-            NoverTheme(darkTheme = darkTheme, seed = seed) {
+            val dnaScore = remember(metrics) { if (metrics.isEmpty()) 0 else metrics.map { it.score }.average().toInt() }
+            val customAccent = if (branding.extractColorFromBanner) branding.bannerAccentArgb else null
+
+            NoverTheme(darkTheme = darkTheme, seed = seed, customAccentArgb = customAccent) {
                 Scaffold(
                     modifier = Modifier.systemBarsPadding(),
                     bottomBar = {
@@ -181,7 +248,10 @@ class MainActivity : ComponentActivity() {
                                 shizukuRunning = shizukuRunning,
                                 shizukuReady = shizukuReady,
                                 dnaScore = dnaScore,
+                                telemetry = telemetry,
                                 metrics = metrics,
+                                history = history,
+                                activeGameWatchName = activeWatchName,
                                 isOptimizing = isOptimizing,
                                 isScanning = isScanning,
                                 optStatusText = optStatusText,
@@ -196,21 +266,44 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onRescanClick = {
+                                    scope.launch { refreshRealDna(); optStatusText = null }
+                                },
+                                onQuickProfileClick = { profile ->
                                     scope.launch {
+                                        if (!ShizukuShell.hasPermission()) {
+                                            Toast.makeText(this@MainActivity, "Conecte o Shizuku primeiro.", Toast.LENGTH_SHORT).show()
+                                            return@launch
+                                        }
+                                        val cmds = when (profile) {
+                                            QuickProfile.BALANCED -> listOf("settings put system speed_mode_enable 0", "settings put global window_animation_scale 0.75", "settings delete system min_refresh_rate")
+                                            QuickProfile.BATTERY -> listOf("settings put system speed_mode_enable 0", "settings put system peak_refresh_rate 60.0", "settings put system min_refresh_rate 60.0")
+                                            QuickProfile.GAMER -> listOf("settings put system speed_mode_enable 1", "settings put global window_animation_scale 0.5", "settings put system peak_refresh_rate 120.0", "settings put system min_refresh_rate 120.0")
+                                            QuickProfile.COOL -> listOf("settings put system speed_mode_enable 0", "settings put system peak_refresh_rate 60.0", "cmd activity kill-all")
+                                        }
+                                        cmds.forEach { c ->
+                                            val r = ShizukuShell.run(c)
+                                            appendLog(r.command, r.output, r.exitCode)
+                                        }
+                                        optStatusText = "Perfil ${profile.label} aplicado."
                                         refreshRealDna()
-                                        optStatusText = null
-                                        Toast.makeText(this@MainActivity, "DNA NOVER atualizado!", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onTrimCacheClick = {
+                                    scope.launch {
+                                        val r = ShizukuShell.run("pm trim-caches 999999999999")
+                                        appendLog(r.command, r.output, r.exitCode)
+                                        optStatusText = if (r.exitCode == 0) "Cache limpo via pm trim-caches." else r.output
+                                        telemetry = readTelemetry()
                                     }
                                 },
                                 onOptimizeClick = {
                                     scope.launch {
-                                        shizukuRunningState.value = ShizukuShell.isShizukuRunning()
-                                        shizukuReadyState.value = ShizukuShell.hasPermission()
-                                        if (!shizukuReadyState.value) {
-                                            Toast.makeText(this@MainActivity, "Conecte e autorize o Shizuku primeiro.", Toast.LENGTH_SHORT).show()
+                                        if (!ShizukuShell.hasPermission()) {
+                                            Toast.makeText(this@MainActivity, "Conecte o Shizuku primeiro.", Toast.LENGTH_SHORT).show()
                                             tab = 3
                                             return@launch
                                         }
+                                        val before = dnaScore
                                         isOptimizing = true
                                         val updated = metrics.toMutableList()
                                         var okCount = 0
@@ -227,7 +320,9 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         }
-                                        optStatusText = if (okCount > 0) "Concluído: $okCount otimização(ões) aplicada(s)." else "Nenhuma pendência aplicada."
+                                        val after = metrics.map { it.score }.average().toInt()
+                                        if (okCount > 0) recordHistory(before, after, "DNA Otimizar ($okCount ajustes)")
+                                        optStatusText = "Concluído: $okCount otimização(ões) aplicada(s)."
                                         isOptimizing = false
                                     }
                                 }
@@ -237,32 +332,28 @@ class MainActivity : ComponentActivity() {
                                 games = games,
                                 onApplyProfile = { profile ->
                                     scope.launch {
-                                        prefs.saveGameProfile(profile)
-                                        games = games.map { if (it.packageName == profile.packageName) profile else it }
-                                        val modeStr = if (profile.perfMode) "performance" else "standard"
-                                        val cmds = buildList {
-                                            add("cmd game mode $modeStr ${profile.packageName}")
-                                            add("settings put system speed_mode_enable ${if (profile.xiaomiSpeedMode) "1" else "0"}")
-                                            add("setprop debug.hwui.renderer ${profile.renderer.hwuiProp}")
-                                            if (profile.renderer == RendererApi.VULKAN && profile.angleEnabled) {
-                                                add("settings put global angle_gl_driver_selection_pkgs ${profile.packageName}")
-                                                add("settings put global angle_gl_driver_selection_values angle")
-                                            } else {
-                                                add("settings delete global angle_gl_driver_selection_pkgs")
-                                                add("settings delete global angle_gl_driver_selection_values")
-                                            }
-                                            if (profile.downscale >= 0.99f) {
-                                                add("cmd game reset ${profile.packageName}")
-                                            } else {
-                                                val ds = String.format(Locale.US, "%.2f", profile.downscale)
-                                                add("cmd game set --mode 2 --downscale $ds ${profile.packageName}")
-                                            }
+                                        applyGameCommands(profile)
+                                        Toast.makeText(this@MainActivity, "Perfil aplicado em ${profile.appName}!", Toast.LENGTH_SHORT).show()
+                                        tab = 3
+                                    }
+                                },
+                                onLaunchWithProfile = { profile ->
+                                    scope.launch {
+                                        applyGameCommands(profile)
+                                        if (profile.autoRestoreOnExit) {
+                                            activeWatchPkg = profile.packageName
+                                            activeWatchName = profile.appName
                                         }
-                                        cmds.forEach { cmd ->
-                                            val res = ShizukuShell.run(cmd)
-                                            appendLog(res.command, res.output, res.exitCode)
-                                        }
-                                        Toast.makeText(this@MainActivity, "Perfil salvo para ${profile.appName}!", Toast.LENGTH_SHORT).show()
+                                        val launchIntent = packageManager.getLaunchIntentForPackage(profile.packageName)
+                                        if (launchIntent != null) startActivity(launchIntent)
+                                        else Toast.makeText(this@MainActivity, "Não foi possível abrir o jogo.", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onCompileGameSpeed = { profile ->
+                                    scope.launch {
+                                        Toast.makeText(this@MainActivity, "Compilando ${profile.appName} (speed)...", Toast.LENGTH_SHORT).show()
+                                        val r = ShizukuShell.run("cmd package compile -m speed -f ${profile.packageName}", timeoutMs = 60_000L)
+                                        appendLog(r.command, r.output, r.exitCode)
                                         tab = 3
                                     }
                                 }
@@ -279,7 +370,7 @@ class MainActivity : ComponentActivity() {
                                             if (saved != null) {
                                                 branding = branding.copy(iconPath = saved)
                                                 prefs.saveBranding(branding)
-                                                Toast.makeText(this@MainActivity, "Ícone atualizado!", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(this@MainActivity, "Ícone salvo!", Toast.LENGTH_SHORT).show()
                                             }
                                         }
                                     }
@@ -292,31 +383,71 @@ class MainActivity : ComponentActivity() {
                                 onImportBanner = { uri ->
                                     scope.launch(Dispatchers.IO) {
                                         val saved = prefs.importImage(uri, "banner")
+                                        val accent = PaletteExtractor.extractAccentArgb(saved)
                                         withContext(Dispatchers.Main) {
                                             if (saved != null) {
-                                                branding = branding.copy(bannerPath = saved)
+                                                branding = branding.copy(bannerPath = saved, bannerAccentArgb = accent)
                                                 prefs.saveBranding(branding)
-                                                Toast.makeText(this@MainActivity, "Banner atualizado!", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(this@MainActivity, "Banner salvo!", Toast.LENGTH_SHORT).show()
                                             }
                                         }
                                     }
                                 },
                                 onResetBanner = {
                                     prefs.deleteImage(branding.bannerPath)
-                                    branding = branding.copy(bannerPath = null)
+                                    branding = branding.copy(bannerPath = null, extractColorFromBanner = false, bannerAccentArgb = null)
                                     prefs.saveBranding(branding)
                                 },
                                 onUpdateBranding = {
                                     branding = it
                                     prefs.saveBranding(it)
                                 },
-                                onChangeSeed = {
-                                    seed = it
-                                    prefs.saveTheme(darkTheme, it)
+                                onChangeSeed = { seed = it; prefs.saveTheme(darkTheme, it) },
+                                onToggleDarkTheme = { darkTheme = !darkTheme; prefs.saveTheme(darkTheme, seed) },
+                                onExportJson = { uri ->
+                                    scope.launch(Dispatchers.IO) {
+                                        try {
+                                            contentResolver.openOutputStream(uri)?.use { it.write(prefs.exportConfigJson().toByteArray()) }
+                                            withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, "Backup JSON exportado!", Toast.LENGTH_SHORT).show() }
+                                        } catch (_: Throwable) {
+                                            withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, "Erro ao exportar.", Toast.LENGTH_SHORT).show() }
+                                        }
+                                    }
                                 },
-                                onToggleDarkTheme = {
-                                    darkTheme = !darkTheme
-                                    prefs.saveTheme(darkTheme, seed)
+                                onPinPhotoIcon = {
+                                    val ok = LauncherIconHelper.pinCustomPhotoShortcut(this@MainActivity, branding.iconPath, branding.iconShape)
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        if (ok) "Confirme para adicionar o ícone na tela inicial!" else "Não foi possível fixar o atalho neste launcher.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                onApplyOfficialIcon = {
+                                    LauncherIconHelper.setOfficialLauncherIcon(this@MainActivity, seed)
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Ícone oficial alterado para ${seed.label}! (pode levar alguns segundos no launcher)",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                },
+                                onImportJson = { uri ->
+                                    scope.launch(Dispatchers.IO) {
+                                        val ok = try {
+                                            val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: ""
+                                            prefs.importConfigJson(raw)
+                                        } catch (_: Throwable) { false }
+                                        withContext(Dispatchers.Main) {
+                                            if (ok) {
+                                                darkTheme = prefs.loadDarkTheme()
+                                                seed = prefs.loadSeed()
+                                                branding = prefs.loadBranding()
+                                                games = withContext(Dispatchers.IO) { loadInstalledApps(prefs) }
+                                                Toast.makeText(this@MainActivity, "Backup restaurado!", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                Toast.makeText(this@MainActivity, "Arquivo JSON inválido.", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
                                 }
                             )
 
@@ -326,12 +457,8 @@ class MainActivity : ComponentActivity() {
                                 logs = logs,
                                 onRequestShizuku = {
                                     shizukuRunningState.value = ShizukuShell.isShizukuRunning()
-                                    if (!shizukuRunningState.value) {
-                                        Toast.makeText(this@MainActivity, "Shizuku não está rodando.", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        ShizukuShell.requestPermission()
-                                        shizukuReadyState.value = ShizukuShell.hasPermission()
-                                    }
+                                    if (!shizukuRunningState.value) Toast.makeText(this@MainActivity, "Shizuku não está rodando.", Toast.LENGTH_SHORT).show()
+                                    else { ShizukuShell.requestPermission(); shizukuReadyState.value = ShizukuShell.hasPermission() }
                                 },
                                 onClearLogs = { logs = emptyList() }
                             )
@@ -352,10 +479,7 @@ class MainActivity : ComponentActivity() {
     private fun defaultMetrics(): List<DnaMetric> = listOf(
         DnaMetric("soc", "Sistema & Hardware", "${Build.MANUFACTURER} ${Build.MODEL}", 92, isWeak = false),
         DnaMetric("display", "Tela & Interface", "Android ${Build.VERSION.RELEASE}", 90, isWeak = false),
-        DnaMetric(
-            "anim", "Escala de animações", "Reduz para 0.5x para respostas mais rápidas", 52, isWeak = true,
-            fixCmd = "settings put global window_animation_scale 0.5 && settings put global transition_animation_scale 0.5 && settings put global animator_duration_scale 0.5"
-        ),
+        DnaMetric("anim", "Escala de animações", "Reduz para 0.5x para respostas mais rápidas", 52, isWeak = true, fixCmd = "settings put global window_animation_scale 0.5 && settings put global transition_animation_scale 0.5 && settings put global animator_duration_scale 0.5"),
         DnaMetric("bg", "Apps em 2º plano", "Encerra caches ociosos via ADB", 46, isWeak = true, fixCmd = "cmd activity kill-all"),
         DnaMetric("dex", "Compilação ART (Dexopt)", "Otimiza pacotes instalados", 50, isWeak = true, fixCmd = "cmd package bg-dexopt-job"),
         DnaMetric("trim", "TRIM do armazenamento", "Reduz latência de escrita", 54, isWeak = true, fixCmd = "sm fstrim")
@@ -372,18 +496,15 @@ class MainActivity : ComponentActivity() {
         return apps.map { info ->
             val isGame = (info.category == ApplicationInfo.CATEGORY_GAME) ||
                 ((info.flags and ApplicationInfo.FLAG_IS_GAME) != 0)
-            val iconBmp = try {
-                drawableToBitmap(pm.getApplicationIcon(info))
-            } catch (_: Throwable) {
-                null
-            }
-            val base = GameProfile(
-                packageName = info.packageName,
-                appName = pm.getApplicationLabel(info).toString(),
-                isGame = isGame,
-                icon = iconBmp
+            val iconBmp = try { drawableToBitmap(pm.getApplicationIcon(info)) } catch (_: Throwable) { null }
+            prefs.applySavedProfile(
+                GameProfile(
+                    packageName = info.packageName,
+                    appName = pm.getApplicationLabel(info).toString(),
+                    isGame = isGame,
+                    icon = iconBmp
+                )
             )
-            prefs.applySavedProfile(base)
         }.sortedWith(compareByDescending<GameProfile> { it.isGame }.thenBy { it.appName.lowercase() })
     }
 

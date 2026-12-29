@@ -12,8 +12,8 @@ android {
         applicationId = "com.nover.optimizer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 4
+        versionName = "3.1.0"
     }
 
     buildTypes {
@@ -50,10 +50,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Shizuku API
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
-
-    // Imagens da galeria
     implementation("io.coil-kt:coil-compose:2.7.0")
 }
