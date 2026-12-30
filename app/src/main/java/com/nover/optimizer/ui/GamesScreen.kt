@@ -219,17 +219,22 @@ fun GamesScreen(
                         val dsText = String.format(Locale.US, "%.2f", draft.downscale)
                         Text("Escala: ${dsText}x (${(draft.downscale * 100).roundToInt()}%)", fontWeight = FontWeight.Bold)
                         Slider(
-                            value = draft.downscale,
-                            onValueChange = { draft = draft.copy(downscale = (it * 20).roundToInt() / 20f) },
-                            valueRange = 0.5f..1.0f
+                            value = draft.downscale.coerceIn(0.2f, 0.9f),
+                            onValueChange = { draft = draft.copy(downscale = ((it * 20).roundToInt() / 20f).coerceIn(0.2f, 0.9f)) },
+                            valueRange = 0.2f..0.9f
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(0.5f, 0.7f, 0.85f, 1.0f).forEach { p ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            listOf(0.2f, 0.4f, 0.6f, 0.75f, 0.9f).forEach { p ->
                                 FilterChip(
                                     selected = abs(draft.downscale - p) < 0.01f,
                                     onClick = { draft = draft.copy(downscale = p) },
-                                    label = { Text("${(p * 100).roundToInt()}%") }
+                                    label = { Text("${(p * 100).roundToInt()}%", fontSize = 10.sp) }
                                 )
+                            }
+                        }
+                        if (draft.downscale < 0.99f) {
+                            TextButton(onClick = { draft = draft.copy(downscale = 1.0f) }) {
+                                Text("Restaurar resolução nativa (100%)", fontSize = 11.sp)
                             }
                         }
                         Text(

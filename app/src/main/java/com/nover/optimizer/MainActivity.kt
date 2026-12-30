@@ -504,7 +504,7 @@ class MainActivity : ComponentActivity() {
                                 onCheckUpdate = {
                                     scope.launch {
                                         isCheckingUpdate = true
-                                        val info = UpdateChecker.check("3.3.0")
+                                        val info = UpdateChecker.check("3.3.1")
                                         updateMessage = info.message
                                         updateHasNew = info.hasUpdate
                                         updateDownloadUrl = info.downloadUrl ?: info.releasePageUrl

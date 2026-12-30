@@ -97,7 +97,7 @@ class NoverPrefs(private val context: Context) {
                 xiaomiSpeedMode = obj.optBoolean("xiaomiSpeedMode", false),
                 renderer = renderer,
                 angleEnabled = obj.optBoolean("angleEnabled", false) && renderer == RendererApi.VULKAN,
-                downscale = obj.optDouble("downscale", 1.0).toFloat().coerceIn(0.5f, 1.0f),
+                downscale = obj.optDouble("downscale", 1.0).toFloat().coerceIn(0.2f, 1.0f),
                 refreshRateHz = obj.optInt("refreshRateHz", 0),
                 focusDnd = obj.optBoolean("focusDnd", false),
                 killBgOnLaunch = obj.optBoolean("killBgOnLaunch", false),
