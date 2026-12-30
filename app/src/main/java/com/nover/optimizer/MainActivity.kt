@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity() {
             var isOptimizing by remember { mutableStateOf(false) }
             var isScanning by remember { mutableStateOf(false) }
             var optStatusText by remember { mutableStateOf<String?>(null) }
-            var telemetry by remember { mutableStateOf(readTelemetryNative()) }
+            var telemetry by remember { mutableStateOf(DeviceTelemetry()) }
             var activeWatchPkg by remember { mutableStateOf<String?>(null) }
             var activeWatchName by remember { mutableStateOf<String?>(null) }
             var showRestoreDialog by remember { mutableStateOf(false) }
@@ -299,6 +299,7 @@ class MainActivity : ComponentActivity() {
 
             // Carrega apps/jogos e DNA inicial
             LaunchedEffect(Unit) {
+                telemetry = readTelemetry()
                 games = withContext(Dispatchers.IO) { loadInstalledApps(prefs) }
                 refreshRealDna()
             }
