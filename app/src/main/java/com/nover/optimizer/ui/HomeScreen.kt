@@ -128,7 +128,7 @@ fun HomeScreen(
                             }
                         }
                         Column {
-                            Text("NOVER v3", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("NOVER v3.4", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
                             Text(deviceLabel, color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp)
                         }
                     }

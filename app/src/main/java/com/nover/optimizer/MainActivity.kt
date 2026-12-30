@@ -1,6 +1,11 @@
 package com.nover.optimizer
 
+import android.app.ActivityManager
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Environment
+import android.os.StatFs
 import android.net.Uri
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -79,7 +84,7 @@ class MainActivity : ComponentActivity() {
             var isOptimizing by remember { mutableStateOf(false) }
             var isScanning by remember { mutableStateOf(false) }
             var optStatusText by remember { mutableStateOf<String?>(null) }
-            var telemetry by remember { mutableStateOf(DeviceTelemetry()) }
+            var telemetry by remember { mutableStateOf(readTelemetryNative()) }
             var activeWatchPkg by remember { mutableStateOf<String?>(null) }
             var activeWatchName by remember { mutableStateOf<String?>(null) }
             var showRestoreDialog by remember { mutableStateOf(false) }
@@ -108,30 +113,45 @@ class MainActivity : ComponentActivity() {
                 prefs.saveHistory(updated)
             }
 
-            suspend fun readTelemetry(): DeviceTelemetry {
-                if (!ShizukuShell.hasPermission()) return DeviceTelemetry()
-                val mem = ShizukuShell.run("cat /proc/meminfo", 5000L).output
-                val totalKb = Regex("""MemTotal:\s+(\d+)""").find(mem)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
-                val availKb = Regex("""MemAvailable:\s+(\d+)""").find(mem)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
-                val df = ShizukuShell.run("df -h /data | tail -n 1", 5000L).output
-                val dfParts = df.trim().split(Regex("""\s+"""))
-                val freeStorage = if (dfParts.size >= 4) dfParts[3] else "—"
-                val batt = ShizukuShell.run("dumpsys battery", 5000L).output
-                val tempRaw = Regex("""temperature:\s*(\d+)""").find(batt)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
-                val level = Regex("""level:\s*(\d+)""").find(batt)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                val voltage = Regex("""voltage:\s*(\d+)""").find(batt)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                return DeviceTelemetry(
-                    ramFreeGb = availKb / 1024f / 1024f,
-                    ramTotalGb = totalKb / 1024f / 1024f,
-                    storageFreeText = freeStorage,
-                    batteryTempC = tempRaw / 10f,
-                    batteryLevel = level,
-                    batteryVoltageMv = voltage,
-                    loaded = true
-                )
+            fun readTelemetryNative(): DeviceTelemetry {
+                return try {
+                    val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+                    val mi = ActivityManager.MemoryInfo()
+                    am.getMemoryInfo(mi)
+                    val freeRamGb = mi.availMem.toFloat() / (1024f * 1024f * 1024f)
+                    val totalRamGb = mi.totalMem.toFloat() / (1024f * 1024f * 1024f)
+
+                    val stat = StatFs(Environment.getDataDirectory().path)
+                    val freeGb = stat.availableBytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+                    val freeText = String.format(Locale.US, "%.1f GB", freeGb)
+
+                    val battIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    val level = battIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                    val scale = battIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+                    val pct = if (level >= 0 && scale > 0) (level * 100) / scale else 0
+                    val tempRaw = battIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+                    val voltage = battIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+
+                    DeviceTelemetry(
+                        ramFreeGb = freeRamGb,
+                        ramTotalGb = totalRamGb,
+                        storageFreeText = freeText,
+                        batteryTempC = tempRaw / 10f,
+                        batteryLevel = pct,
+                        batteryVoltageMv = voltage,
+                        loaded = true
+                    )
+                } catch (_: Throwable) {
+                    DeviceTelemetry()
+                }
+            }
+
+            suspend fun readTelemetry(): DeviceTelemetry = withContext(Dispatchers.IO) {
+                readTelemetryNative()
             }
 
             suspend fun refreshRealDna() {
+                telemetry = readTelemetry()
                 if (!ShizukuShell.hasPermission()) {
                     metrics = defaultMetrics()
                     return
@@ -156,8 +176,8 @@ class MainActivity : ComponentActivity() {
                         fixCmd = "settings put global window_animation_scale 0.5 && settings put global transition_animation_scale 0.5 && settings put global animator_duration_scale 0.5"
                     ),
                     DnaMetric("bg", "Apps em 2º plano", "Encerra caches ociosos", 46, isWeak = true, fixCmd = "cmd activity kill-all"),
-                    DnaMetric("dex", "Compilação ART (Dexopt)", "Otimiza pacotes instalados", 50, isWeak = true, fixCmd = "cmd package bg-dexopt-job"),
-                    DnaMetric("trim", "TRIM do armazenamento", "Reduz latência de escrita", 54, isWeak = true, fixCmd = "sm fstrim")
+                    DnaMetric("dex", "Otimização ART (Speed)", "Compila perfil do app e sistema", 50, isWeak = true, fixCmd = "cmd package compile -m speed-profile -f com.nover.optimizer || cmd package bg-dexopt-job"),
+                    DnaMetric("trim", "Limpeza de cache & TRIM", "Libera cache e reduz latência", 54, isWeak = true, fixCmd = "pm trim-caches 999999999999")
                 )
                 isScanning = false
             }
@@ -398,7 +418,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                         val after = metrics.map { it.score }.average().toInt()
                                         if (okCount > 0) recordHistory(before, after, "DNA Otimizar ($okCount ajustes)")
-                                        optStatusText = "Concluído: $okCount otimização(ões) aplicada(s)."
+                                        optStatusText = if (okCount > 0) "Concluído: $okCount otimização(ões) aplicada(s)." else "Alguns comandos falharam — veja o motivo na aba ADB."
                                         isOptimizing = false
                                     }
                                 }
@@ -504,7 +524,7 @@ class MainActivity : ComponentActivity() {
                                 onCheckUpdate = {
                                     scope.launch {
                                         isCheckingUpdate = true
-                                        val info = UpdateChecker.check("3.3.1")
+                                        val info = UpdateChecker.check("3.4.0")
                                         updateMessage = info.message
                                         updateHasNew = info.hasUpdate
                                         updateDownloadUrl = info.downloadUrl ?: info.releasePageUrl
@@ -592,8 +612,8 @@ class MainActivity : ComponentActivity() {
         DnaMetric("display", "Tela & Interface", "Android ${Build.VERSION.RELEASE}", 90, isWeak = false),
         DnaMetric("anim", "Escala de animações", "Reduz para 0.5x para respostas mais rápidas", 52, isWeak = true, fixCmd = "settings put global window_animation_scale 0.5 && settings put global transition_animation_scale 0.5 && settings put global animator_duration_scale 0.5"),
         DnaMetric("bg", "Apps em 2º plano", "Encerra caches ociosos via ADB", 46, isWeak = true, fixCmd = "cmd activity kill-all"),
-        DnaMetric("dex", "Compilação ART (Dexopt)", "Otimiza pacotes instalados", 50, isWeak = true, fixCmd = "cmd package bg-dexopt-job"),
-        DnaMetric("trim", "TRIM do armazenamento", "Reduz latência de escrita", 54, isWeak = true, fixCmd = "sm fstrim")
+        DnaMetric("dex", "Otimização ART (Speed)", "Compila perfil do app e sistema", 50, isWeak = true, fixCmd = "cmd package compile -m speed-profile -f com.nover.optimizer || cmd package bg-dexopt-job"),
+        DnaMetric("trim", "Limpeza de cache & TRIM", "Libera cache e reduz latência", 54, isWeak = true, fixCmd = "pm trim-caches 999999999999")
     )
 
     private fun loadInstalledApps(prefs: NoverPrefs): List<GameProfile> {
