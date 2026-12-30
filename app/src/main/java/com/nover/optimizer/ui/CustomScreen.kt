@@ -188,7 +188,7 @@ fun CustomScreen(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Atualizações do App", fontWeight = FontWeight.Bold)
                 Text(
-                    updateMessage ?: "Versão atual: v3.4.0 • Consulta o GitHub Releases.",
+                    updateMessage ?: "Versão atual: v3.5.0 • Consulta o GitHub Releases.",
                     fontSize = 12.sp,
                     color = if (updateHasNew) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant
                 )

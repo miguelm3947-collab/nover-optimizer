@@ -31,6 +31,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import com.nover.optimizer.data.LauncherIconHelper
 import com.nover.optimizer.data.NoverPrefs
+import com.nover.optimizer.data.RefreshBrand
+import com.nover.optimizer.data.RefreshRateHelper
 import com.nover.optimizer.data.UpdateChecker
 import com.nover.optimizer.shizuku.ShizukuShell
 import com.nover.optimizer.ui.*
@@ -85,6 +87,9 @@ class MainActivity : ComponentActivity() {
             var isScanning by remember { mutableStateOf(false) }
             var optStatusText by remember { mutableStateOf<String?>(null) }
             var telemetry by remember { mutableStateOf(DeviceTelemetry()) }
+            var globalRefreshHz by remember { mutableIntStateOf(prefs.loadGlobalRefreshHz()) }
+            var refreshBrand by remember { mutableStateOf(prefs.loadRefreshBrand()) }
+            val supportedRates = remember { RefreshRateHelper.getSupportedRates(this@MainActivity) }
             var activeWatchPkg by remember { mutableStateOf<String?>(null) }
             var activeWatchName by remember { mutableStateOf<String?>(null) }
             var showRestoreDialog by remember { mutableStateOf(false) }
@@ -203,8 +208,7 @@ class MainActivity : ComponentActivity() {
                         add("cmd power set-fixed-performance-mode-enabled false")
                     }
                     if (profile.refreshRateHz > 0) {
-                        add("settings put system peak_refresh_rate ${profile.refreshRateHz}.0")
-                        add("settings put system min_refresh_rate ${profile.refreshRateHz}.0")
+                        addAll(RefreshRateHelper.buildApplyCommands(profile.refreshRateHz, refreshBrand))
                     }
                     add("setprop debug.hwui.renderer ${profile.renderer.hwuiProp}")
                     if (profile.renderer == RendererApi.VULKAN && profile.angleEnabled) {
@@ -234,9 +238,12 @@ class MainActivity : ComponentActivity() {
                     "settings put system speed_mode_enable 0",
                     "cmd power set-fixed-performance-mode-enabled false",
                     "cmd notification set_dnd off",
-                    "settings delete system min_refresh_rate",
                     "cmd game reset $pkg"
-                )
+                ) + if (globalRefreshHz > 0) {
+                    RefreshRateHelper.buildApplyCommands(globalRefreshHz, refreshBrand)
+                } else {
+                    RefreshRateHelper.buildRestoreCommands(refreshBrand)
+                }
                 restoreCmds.forEach { cmd ->
                     val res = ShizukuShell.run(cmd, 5000L)
                     appendLog(res.command, res.output, res.exitCode)
@@ -254,8 +261,7 @@ class MainActivity : ComponentActivity() {
                         "settings put system speed_mode_enable 0",
                         "cmd power set-fixed-performance-mode-enabled false",
                         "cmd notification set_dnd off",
-                        "settings delete system min_refresh_rate",
-                        "settings delete system peak_refresh_rate",
+                        *RefreshRateHelper.buildAllBrandsRestoreCommands().toTypedArray(),
                         "settings delete global angle_gl_driver_selection_pkgs",
                         "settings delete global angle_gl_driver_selection_values"
                     )
@@ -289,6 +295,9 @@ class MainActivity : ComponentActivity() {
                     prefs.saveGameProfile(reset)
                     reset
                 }
+                globalRefreshHz = 0
+                refreshBrand = RefreshBrand.AUTO
+                prefs.saveRefreshSettings(0, RefreshBrand.AUTO)
                 activeWatchPkg = null
                 activeWatchName = null
                 history = emptyList()
@@ -299,7 +308,7 @@ class MainActivity : ComponentActivity() {
 
             // Carrega apps/jogos e DNA inicial
             LaunchedEffect(Unit) {
-                telemetry = readTelemetry()
+                telemetry = readTelemetryNative()
                 games = withContext(Dispatchers.IO) { loadInstalledApps(prefs) }
                 refreshRealDna()
             }
@@ -372,10 +381,10 @@ class MainActivity : ComponentActivity() {
                                             return@launch
                                         }
                                         val cmds = when (profile) {
-                                            QuickProfile.BALANCED -> listOf("settings put system POWER_PERFORMANCE_MODE_OPEN 0", "settings put system power_mode middle", "settings put system speed_mode_enable 0", "cmd power set-fixed-performance-mode-enabled false", "settings put global window_animation_scale 0.75", "settings delete system min_refresh_rate")
-                                            QuickProfile.BATTERY -> listOf("settings put system POWER_PERFORMANCE_MODE_OPEN 0", "settings put system power_mode low", "settings put system speed_mode_enable 0", "cmd power set-fixed-performance-mode-enabled false", "settings put system peak_refresh_rate 60.0", "settings put system min_refresh_rate 60.0")
-                                            QuickProfile.GAMER -> listOf("settings put system POWER_SAVE_MODE_OPEN 0", "settings put system POWER_PERFORMANCE_MODE_OPEN 1", "settings put system power_mode high-performance", "settings put system speed_mode_enable 1", "cmd power set-fixed-performance-mode-enabled true", "settings put global window_animation_scale 0.5", "settings put system peak_refresh_rate 120.0", "settings put system min_refresh_rate 120.0")
-                                            QuickProfile.COOL -> listOf("settings put system POWER_PERFORMANCE_MODE_OPEN 0", "settings put system power_mode middle", "settings put system speed_mode_enable 0", "cmd power set-fixed-performance-mode-enabled false", "settings put system peak_refresh_rate 60.0", "cmd activity kill-all")
+                                            QuickProfile.BALANCED -> listOf("settings put system POWER_PERFORMANCE_MODE_OPEN 0", "settings put system power_mode middle", "settings put system speed_mode_enable 0", "cmd power set-fixed-performance-mode-enabled false", "settings put global window_animation_scale 0.75") + RefreshRateHelper.buildRestoreCommands(refreshBrand)
+                                            QuickProfile.BATTERY -> listOf("settings put system POWER_PERFORMANCE_MODE_OPEN 0", "settings put system power_mode low", "settings put system speed_mode_enable 0", "cmd power set-fixed-performance-mode-enabled false") + RefreshRateHelper.buildApplyCommands(60, refreshBrand)
+                                            QuickProfile.GAMER -> listOf("settings put system POWER_SAVE_MODE_OPEN 0", "settings put system POWER_PERFORMANCE_MODE_OPEN 1", "settings put system power_mode high-performance", "settings put system speed_mode_enable 1", "cmd power set-fixed-performance-mode-enabled true", "settings put global window_animation_scale 0.5") + RefreshRateHelper.buildApplyCommands(120, refreshBrand)
+                                            QuickProfile.COOL -> listOf("settings put system POWER_PERFORMANCE_MODE_OPEN 0", "settings put system power_mode middle", "settings put system speed_mode_enable 0", "cmd power set-fixed-performance-mode-enabled false", "cmd activity kill-all") + RefreshRateHelper.buildApplyCommands(60, refreshBrand)
                                         }
                                         cmds.forEach { c ->
                                             val r = ShizukuShell.run(c)
@@ -383,6 +392,32 @@ class MainActivity : ComponentActivity() {
                                         }
                                         optStatusText = "Perfil ${profile.label} aplicado."
                                         refreshRealDna()
+                                    }
+                                },
+                                globalRefreshHz = globalRefreshHz,
+                                refreshBrand = refreshBrand,
+                                supportedRates = supportedRates,
+                                onSelectRefreshBrand = { b ->
+                                    refreshBrand = b
+                                    prefs.saveRefreshSettings(globalRefreshHz, b)
+                                },
+                                onApplyRefreshRate = { hz, b ->
+                                    scope.launch {
+                                        refreshBrand = b
+                                        globalRefreshHz = hz
+                                        prefs.saveRefreshSettings(hz, b)
+                                        if (!ShizukuShell.hasPermission()) {
+                                            Toast.makeText(this@MainActivity, "Conecte o Shizuku primeiro para aplicar a taxa.", Toast.LENGTH_SHORT).show()
+                                            return@launch
+                                        }
+                                        val cmds = RefreshRateHelper.buildApplyCommands(hz, b)
+                                        cmds.forEach { c ->
+                                            val r = ShizukuShell.run(c, 5000L)
+                                            appendLog(r.command, r.output, r.exitCode)
+                                        }
+                                        val label = if (hz <= 0) "Padrão (adaptativa)" else "${hz}Hz"
+                                        optStatusText = "Taxa de atualização: $label (${RefreshRateHelper.resolveBrand(b).label})"
+                                        Toast.makeText(this@MainActivity, "Aplicado: $label", Toast.LENGTH_SHORT).show()
                                     }
                                 },
                                 onTrimCacheClick = {
@@ -525,7 +560,7 @@ class MainActivity : ComponentActivity() {
                                 onCheckUpdate = {
                                     scope.launch {
                                         isCheckingUpdate = true
-                                        val info = UpdateChecker.check("3.4.0")
+                                        val info = UpdateChecker.check("3.5.0")
                                         updateMessage = info.message
                                         updateHasNew = info.hasUpdate
                                         updateDownloadUrl = info.downloadUrl ?: info.releasePageUrl

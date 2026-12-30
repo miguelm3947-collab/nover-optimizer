@@ -22,6 +22,20 @@ class NoverPrefs(private val context: Context) {
         return SeedPalette.entries.firstOrNull { it.name == raw } ?: SeedPalette.LAVENDER
     }
 
+    fun saveRefreshSettings(hz: Int, brand: RefreshBrand) {
+        prefs.edit()
+            .putInt("global_refresh_hz", hz)
+            .putString("refresh_brand", brand.name)
+            .apply()
+    }
+
+    fun loadGlobalRefreshHz(): Int = prefs.getInt("global_refresh_hz", 0)
+
+    fun loadRefreshBrand(): RefreshBrand {
+        val raw = prefs.getString("refresh_brand", RefreshBrand.AUTO.name)
+        return RefreshBrand.entries.firstOrNull { it.name == raw } ?: RefreshBrand.AUTO
+    }
+
     fun saveBranding(state: BrandingState) {
         prefs.edit()
             .putString("icon_path", state.iconPath)
@@ -147,6 +161,8 @@ class NoverPrefs(private val context: Context) {
         root.put("bannerDim", b.bannerDim.toDouble())
         root.put("bannerBlurDp", b.bannerBlurDp.toDouble())
         root.put("extractColorFromBanner", b.extractColorFromBanner)
+        root.put("globalRefreshHz", loadGlobalRefreshHz())
+        root.put("refreshBrand", loadRefreshBrand().name)
 
         val gamesObj = JSONObject()
         prefs.all.forEach { (k, v) ->
@@ -168,6 +184,8 @@ class NoverPrefs(private val context: Context) {
         if (root.has("bannerDim")) editor.putFloat("banner_dim", root.getDouble("bannerDim").toFloat())
         if (root.has("bannerBlurDp")) editor.putFloat("banner_blur", root.getDouble("bannerBlurDp").toFloat())
         if (root.has("extractColorFromBanner")) editor.putBoolean("extract_banner_color", root.getBoolean("extractColorFromBanner"))
+        if (root.has("globalRefreshHz")) editor.putInt("global_refresh_hz", root.getInt("globalRefreshHz"))
+        if (root.has("refreshBrand")) editor.putString("refresh_brand", root.getString("refreshBrand"))
         val gamesObj = root.optJSONObject("games")
         if (gamesObj != null) {
             val keys = gamesObj.keys()

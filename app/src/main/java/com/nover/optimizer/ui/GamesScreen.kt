@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -249,8 +250,11 @@ fun GamesScreen(
                     3 -> {
                         Text("Extras & Foco", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Text("Taxa de atualização (Hz)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(0 to "Padrão", 60 to "60Hz", 90 to "90Hz", 120 to "120Hz").forEach { (hz, label) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(0 to "Padrão", 60 to "60Hz", 90 to "90Hz", 120 to "120Hz", 144 to "144Hz").forEach { (hz, label) ->
                                 FilterChip(
                                     selected = draft.refreshRateHz == hz,
                                     onClick = { draft = draft.copy(refreshRateHz = hz) },

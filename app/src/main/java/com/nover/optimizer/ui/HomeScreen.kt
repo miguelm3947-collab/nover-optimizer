@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.nover.optimizer.*
+import com.nover.optimizer.data.RefreshBrand
+import com.nover.optimizer.data.RefreshRateHelper
 import java.io.File
 import java.util.Locale
 
@@ -49,6 +51,11 @@ fun HomeScreen(
     onOptimizeClick: () -> Unit,
     onRescanClick: () -> Unit,
     onQuickProfileClick: (QuickProfile) -> Unit,
+    globalRefreshHz: Int,
+    refreshBrand: RefreshBrand,
+    supportedRates: List<Int>,
+    onSelectRefreshBrand: (RefreshBrand) -> Unit,
+    onApplyRefreshRate: (Int, RefreshBrand) -> Unit,
     onTrimCacheClick: () -> Unit,
     onOpenCustomize: () -> Unit,
     onConnectShizuku: () -> Unit
@@ -128,7 +135,7 @@ fun HomeScreen(
                             }
                         }
                         Column {
-                            Text("NOVER v3.4", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("NOVER v3.5", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
                             Text(deviceLabel, color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp)
                         }
                     }
@@ -232,6 +239,82 @@ fun HomeScreen(
                             label = { Text(profile.label, fontWeight = FontWeight.SemiBold) }
                         )
                     }
+                }
+            }
+        }
+
+        // Universal Refresh Rate Card
+        item {
+            val effectiveBrand = RefreshRateHelper.resolveBrand(refreshBrand)
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f))
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("Taxa de atualização (Hz)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(
+                                "Marca: ${effectiveBrand.label} • Tela: ${supportedRates.joinToString("/")}Hz",
+                                fontSize = 10.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                if (globalRefreshHz <= 0) "Auto" else "${globalRefreshHz}Hz",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        RefreshBrand.entries.forEach { b ->
+                            FilterChip(
+                                selected = refreshBrand == b,
+                                onClick = { onSelectRefreshBrand(b) },
+                                label = { Text(b.label, fontSize = 10.5.sp) }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        RefreshRateHelper.selectableRates.forEach { hz ->
+                            val supported = hz == 0 || supportedRates.any { kotlin.math.abs(it - hz) <= 2 }
+                            val label = when {
+                                hz == 0 -> "Padrão"
+                                supported -> "${hz}Hz ✓"
+                                else -> "${hz}Hz"
+                            }
+                            FilterChip(
+                                selected = globalRefreshHz == hz,
+                                onClick = { onApplyRefreshRate(hz, refreshBrand) },
+                                label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                            )
+                        }
+                    }
+
+                    Text(
+                        RefreshRateHelper.previewSummary(globalRefreshHz, refreshBrand),
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
