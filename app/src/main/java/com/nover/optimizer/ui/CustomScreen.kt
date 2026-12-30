@@ -43,8 +43,13 @@ fun CustomScreen(
     onToggleDarkTheme: () -> Unit,
     onExportJson: (Uri) -> Unit,
     onImportJson: (Uri) -> Unit,
-    onPinPhotoIcon: () -> Unit,
-    onApplyOfficialIcon: () -> Unit
+    onApplyOfficialIcon: () -> Unit,
+    updateMessage: String?,
+    updateHasNew: Boolean,
+    isCheckingUpdate: Boolean,
+    onCheckUpdate: () -> Unit,
+    onOpenUpdateUrl: () -> Unit,
+    onRestoreAllClick: () -> Unit
 ) {
     val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) onImportIcon(uri) }
     val bannerPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) onImportBanner(uri) }
@@ -108,18 +113,16 @@ fun CustomScreen(
                     }
                 }
                 Button(
-                    onClick = onPinPhotoIcon,
-                    enabled = branding.iconPath != null,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Fixar foto como ícone na tela inicial")
-                }
-                OutlinedButton(
                     onClick = onApplyOfficialIcon,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Trocar cor do ícone oficial (${seed.label})")
+                    Text("Aplicar ícone oficial (${seed.label}) no app")
                 }
+                Text(
+                    "Dica: o Android não deixa apps trocarem o ícone original por uma foto da galeria sem reinstalar. Para usar uma foto real como ícone oficial sem criar atalho, use o script trocar-icone.sh no Termux e recompile.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
@@ -176,6 +179,51 @@ fun CustomScreen(
                     OutlinedButton(onClick = { importPicker.launch(arrayOf("application/json", "text/*")) }, modifier = Modifier.weight(1f)) {
                         Text("Importar JSON")
                     }
+                }
+            }
+        }
+
+        // Updates card (GitHub Releases)
+        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Atualizações do App", fontWeight = FontWeight.Bold)
+                Text(
+                    updateMessage ?: "Versão atual: v3.3.0 • Consulta o GitHub Releases.",
+                    fontSize = 12.sp,
+                    color = if (updateHasNew) Color(0xFF4ADE80) else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onCheckUpdate,
+                        enabled = !isCheckingUpdate,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isCheckingUpdate) "Verificando..." else "Verificar atualização")
+                    }
+                    if (updateHasNew) {
+                        OutlinedButton(onClick = onOpenUpdateUrl) {
+                            Text("Baixar")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Restore All card
+        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(Color(0xFF3E1C1C))) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Restaurar Tudo", fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
+                Text(
+                    "Desfaz todas as otimizações ADB/Shizuku (animações, energia, taxa de atualização, Não Perturbe, ANGLE e downscale de jogos) e volta o app ao padrão.",
+                    fontSize = 12.sp,
+                    color = Color(0xFFFECACA)
+                )
+                Button(
+                    onClick = onRestoreAllClick,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White)
+                ) {
+                    Text("Restaurar tudo para o padrão")
                 }
             }
         }

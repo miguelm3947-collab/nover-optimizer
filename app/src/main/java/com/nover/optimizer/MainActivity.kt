@@ -1,6 +1,7 @@
 package com.nover.optimizer
 
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -25,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import com.nover.optimizer.data.LauncherIconHelper
 import com.nover.optimizer.data.NoverPrefs
+import com.nover.optimizer.data.UpdateChecker
 import com.nover.optimizer.shizuku.ShizukuShell
 import com.nover.optimizer.ui.*
 import com.nover.optimizer.ui.theme.NoverTheme
@@ -80,6 +82,11 @@ class MainActivity : ComponentActivity() {
             var telemetry by remember { mutableStateOf(DeviceTelemetry()) }
             var activeWatchPkg by remember { mutableStateOf<String?>(null) }
             var activeWatchName by remember { mutableStateOf<String?>(null) }
+            var showRestoreDialog by remember { mutableStateOf(false) }
+            var updateMessage by remember { mutableStateOf<String?>(null) }
+            var updateHasNew by remember { mutableStateOf(false) }
+            var updateDownloadUrl by remember { mutableStateOf<String?>(null) }
+            var isCheckingUpdate by remember { mutableStateOf(false) }
 
             val shizukuRunning by shizukuRunningState
             val shizukuReady by shizukuReadyState
@@ -214,6 +221,60 @@ class MainActivity : ComponentActivity() {
                     val res = ShizukuShell.run(cmd, 5000L)
                     appendLog(res.command, res.output, res.exitCode)
                 }
+            }
+
+            suspend fun restoreEverything() {
+                if (ShizukuShell.hasPermission()) {
+                    val cmds = mutableListOf(
+                        "settings put global window_animation_scale 1.0",
+                        "settings put global transition_animation_scale 1.0",
+                        "settings put global animator_duration_scale 1.0",
+                        "settings put system POWER_PERFORMANCE_MODE_OPEN 0",
+                        "settings put system power_mode middle",
+                        "settings put system speed_mode_enable 0",
+                        "cmd power set-fixed-performance-mode-enabled false",
+                        "cmd notification set_dnd off",
+                        "settings delete system min_refresh_rate",
+                        "settings delete system peak_refresh_rate",
+                        "settings delete global angle_gl_driver_selection_pkgs",
+                        "settings delete global angle_gl_driver_selection_values"
+                    )
+                    games.filter {
+                        it.perfMode || it.xiaomiSpeedMode || it.downscale < 0.99f || it.angleEnabled || it.refreshRateHz > 0
+                    }.forEach { g ->
+                        cmds.add("cmd game reset ${g.packageName}")
+                    }
+                    cmds.forEach { cmd ->
+                        val r = ShizukuShell.run(cmd, 6000L)
+                        appendLog(r.command, r.output, r.exitCode)
+                    }
+                }
+                // Reseta estado salvo no app
+                prefs.deleteImage(branding.iconPath)
+                prefs.deleteImage(branding.bannerPath)
+                branding = BrandingState()
+                prefs.saveBranding(branding)
+                games = games.map {
+                    val reset = it.copy(
+                        perfMode = false,
+                        xiaomiSpeedMode = false,
+                        renderer = RendererApi.OPENGL,
+                        angleEnabled = false,
+                        downscale = 1.0f,
+                        refreshRateHz = 0,
+                        focusDnd = false,
+                        killBgOnLaunch = false,
+                        autoRestoreOnExit = true
+                    )
+                    prefs.saveGameProfile(reset)
+                    reset
+                }
+                activeWatchPkg = null
+                activeWatchName = null
+                history = emptyList()
+                prefs.saveHistory(emptyList())
+                refreshRealDna()
+                optStatusText = "Tudo restaurado para o padrão!"
             }
 
             // Carrega apps/jogos e DNA inicial
@@ -429,14 +490,6 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 },
-                                onPinPhotoIcon = {
-                                    val ok = LauncherIconHelper.pinCustomPhotoShortcut(this@MainActivity, branding.iconPath, branding.iconShape)
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        if (ok) "Confirme para adicionar o ícone na tela inicial!" else "Não foi possível fixar o atalho neste launcher.",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                },
                                 onApplyOfficialIcon = {
                                     LauncherIconHelper.setOfficialLauncherIcon(this@MainActivity, seed)
                                     Toast.makeText(
@@ -445,6 +498,24 @@ class MainActivity : ComponentActivity() {
                                         Toast.LENGTH_LONG
                                     ).show()
                                 },
+                                updateMessage = updateMessage,
+                                updateHasNew = updateHasNew,
+                                isCheckingUpdate = isCheckingUpdate,
+                                onCheckUpdate = {
+                                    scope.launch {
+                                        isCheckingUpdate = true
+                                        val info = UpdateChecker.check("3.3.0")
+                                        updateMessage = info.message
+                                        updateHasNew = info.hasUpdate
+                                        updateDownloadUrl = info.downloadUrl ?: info.releasePageUrl
+                                        isCheckingUpdate = false
+                                    }
+                                },
+                                onOpenUpdateUrl = {
+                                    val url = updateDownloadUrl ?: UpdateChecker.RELEASES_PAGE
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                },
+                                onRestoreAllClick = { showRestoreDialog = true },
                                 onImportJson = { uri ->
                                     scope.launch(Dispatchers.IO) {
                                         val ok = try {
@@ -479,6 +550,31 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                }
+                if (showRestoreDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showRestoreDialog = false },
+                        title = { Text("Restaurar tudo?") },
+                        text = {
+                            Text("Isso vai desfazer todas as otimizações ADB/Shizuku (animações, energia, taxa de atualização, ANGLE e downscale) e restaurar os perfis e visual padrão do NOVER.")
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showRestoreDialog = false
+                                    scope.launch {
+                                        restoreEverything()
+                                        Toast.makeText(this@MainActivity, "Tudo restaurado!", Toast.LENGTH_SHORT).show()
+                                        tab = 0
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFFDC2626))
+                            ) { Text("Restaurar") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showRestoreDialog = false }) { Text("Cancelar") }
+                        }
+                    )
                 }
             }
         }
